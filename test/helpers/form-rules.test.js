@@ -447,6 +447,18 @@ describe('Form.rules', () => {
       expect(Form.validate(basta)).toBe(false);
     });
 
+    it('ihlal edilen kural değişince gösterilen mesaj da değişir (zorunlu → biçim)', () => {
+      const input = createInput({ value: '', 'data-form-validate': 'required|regex', 'data-form-validate-regex': '^[0-9]{5}$' });
+      Form.validate(input);
+      const ilk = document.getElementById(input.getAttribute('data-form-validate-message-id')).textContent;
+
+      input.value = '123';
+      Form.validate(input);
+      const mesajlar = form.querySelectorAll('.form-text-error');
+      expect(mesajlar.length).toBe(1);
+      expect(mesajlar[0].textContent).not.toBe(ilk);
+    });
+
     it('hata mesajı dil dosyasından gelir (ham anahtar basılmaz)', () => {
       const input = createInput({ value: 'ABC', 'data-form-validate': 'regex', 'data-form-validate-regex': '^[0-9]{5}$' });
       Form.validate(input);

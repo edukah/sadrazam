@@ -376,7 +376,15 @@ class Form {
 
   static #insertMessageForInput = (targetInput, warningMessage = '') => {
     this.#attachValidationListener(targetInput);
-    if (document.getElementById(targetInput.getAttribute('data-form-validate-message-id'))) return;
+
+    // Mesaj zaten gösteriliyorsa metni güncellenir: birden çok kural taşıyan alanda ihlal edilen kural değişebilir
+    // (boşken "zorunlu", doldurulunca "biçim"). Güncellenmediği dönemde alan dolduktan sonra da ilk mesaj kalıyordu.
+    const existingMessage = document.getElementById(targetInput.getAttribute('data-form-validate-message-id'));
+    if (existingMessage) {
+      existingMessage.textContent = targetInput.getAttribute('data-form-validate-message') || warningMessage;
+
+      return;
+    }
 
     // Durum sınıfla taşınır, inline stille değil: ham 'red' palet dışıydı ve
     // inline stil temanın/consumer'ın ezmesine kapalıydı. `is-error` kuralı
