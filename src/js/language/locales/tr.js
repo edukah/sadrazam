@@ -20,6 +20,7 @@ export default {
   limitMax: 'İzin verilen en büyük değer: {value}.',
   minCompare: 'Girilen değer {value} veya altında olmalıdır.',
   maxCompare: 'Girilen değer {value} veya üzerinde olmalıdır.',
+  regexMismatch: 'Girilen değer beklenen biçimde değil.',
   // Clipboard
   clipboardSuccess: 'Kopyalandı',
   clipboardError: 'Kopyalanamadı',

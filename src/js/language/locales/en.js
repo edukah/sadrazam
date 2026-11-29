@@ -19,6 +19,7 @@ export default {
   limitMax: 'The maximum allowed value is {value}.',
   minCompare: 'This value must be {value} or less.',
   maxCompare: 'This value must be {value} or more.',
+  regexMismatch: 'This value is not in the expected format.',
   // Clipboard
   clipboardSuccess: 'Copied',
   clipboardError: 'Could not copy',

@@ -404,25 +404,67 @@ describe('Form.rules', () => {
   });
 
   // --- regex ---
+  // Desen kural satırında DEĞİL, kendi özniteliğinde (`data-form-validate-regex`): kural satırı `|` ile bölünüyor ve desenin
+  // kendi `|` karakteri ("ya da") satırı ortasından bölüyordu. Kural satırına yalnız `regex` yazılır.
   describe('regex', () => {
-    it('eşleşen pattern için null döndürür', () => {
-      const input = createInput({ value: '12345' });
-      expect(Form.rules.regex(input, form, '^\\d+$')).toBeNull();
+    it('eşleşen desen için null döndürür', () => {
+      const input = createInput({ value: '12345', 'data-form-validate-regex': '^\\d+$' });
+      expect(Form.rules.regex(input, form)).toBeNull();
     });
 
-    it('eşleşmeyen pattern için hata döndürür', () => {
-      const input = createInput({ value: 'abc' });
-      expect(Form.rules.regex(input, form, '^\\d+$')).toBe('regexMismatch');
+    it('eşleşmeyen desen için hata döndürür', () => {
+      const input = createInput({ value: 'abc', 'data-form-validate-regex': '^\\d+$' });
+      expect(Form.rules.regex(input, form)).toBe('regexMismatch');
     });
 
     it('boş değer için null döndürür', () => {
-      const input = createInput({ value: '' });
-      expect(Form.rules.regex(input, form, '^\\d+$')).toBeNull();
+      const input = createInput({ value: '', 'data-form-validate-regex': '^\\d+$' });
+      expect(Form.rules.regex(input, form)).toBeNull();
     });
 
-    it('geçersiz regex pattern için null döndürür (hata fırlatmaz)', () => {
+    it('geçersiz desen için null döndürür (hata fırlatmaz)', () => {
+      const input = createInput({ value: 'test', 'data-form-validate-regex': '[invalid' });
+      expect(Form.rules.regex(input, form)).toBeNull();
+    });
+
+    it('desen özniteliği yoksa null döndürür (kural yok sayılır)', () => {
       const input = createInput({ value: 'test' });
-      expect(Form.rules.regex(input, form, '[invalid')).toBeNull();
+      expect(Form.rules.regex(input, form)).toBeNull();
+    });
+
+    it('içinde `|` olan desen bölünmeden çalışır — gerçek validate() ile', () => {
+      const desen = '^(GIR 0AA|[0-9]{5})$';
+      const uyan = createInput({ value: 'GIR 0AA', 'data-form-validate': 'required|regex', 'data-form-validate-regex': desen });
+      expect(Form.validate(uyan)).toBe(true);
+
+      const uymayan = createInput({ value: 'ABC', 'data-form-validate': 'required|regex', 'data-form-validate-regex': desen });
+      expect(Form.validate(uymayan)).toBe(false);
+      expect(uymayan.classList.contains('is-error')).toBe(true);
+    });
+
+    it('`regex` kural satırında hangi konumda olursa olsun çalışır', () => {
+      const basta = createInput({ value: 'ABC', 'data-form-validate': 'regex|required', 'data-form-validate-regex': '^[0-9]{5}$' });
+      expect(Form.validate(basta)).toBe(false);
+    });
+
+    it('ihlal edilen kural değişince gösterilen mesaj da değişir (zorunlu → biçim)', () => {
+      const input = createInput({ value: '', 'data-form-validate': 'required|regex', 'data-form-validate-regex': '^[0-9]{5}$' });
+      Form.validate(input);
+      const ilk = document.getElementById(input.getAttribute('data-form-validate-message-id')).textContent;
+
+      input.value = '123';
+      Form.validate(input);
+      const mesajlar = form.querySelectorAll('.form-text-error');
+      expect(mesajlar.length).toBe(1);
+      expect(mesajlar[0].textContent).not.toBe(ilk);
+    });
+
+    it('hata mesajı dil dosyasından gelir (ham anahtar basılmaz)', () => {
+      const input = createInput({ value: 'ABC', 'data-form-validate': 'regex', 'data-form-validate-regex': '^[0-9]{5}$' });
+      Form.validate(input);
+      const mesaj = document.getElementById(input.getAttribute('data-form-validate-message-id'));
+      expect(mesaj.textContent).not.toBe('regexMismatch');
+      expect(mesaj.textContent.length).toBeGreaterThan(10);
     });
   });
 });
