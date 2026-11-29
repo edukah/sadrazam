@@ -19,6 +19,7 @@ class Form {
       ['validate(element)', 'Manually validates a single form or input.'],
       ['clearInputMessage(input)', 'Clears a shown validation error (is-error + message) for an input.'],
       ['[data-form-validate]', 'Input to validate. Contains rules (e.g. "required|email").'],
+      ['[data-form-validate-regex]', 'Pattern for the `regex` rule (kept out of the rule list, so it may contain `|`).'],
       ['[data-form-validate-message]', 'Custom message that overrides the default error message.'],
       ['[data-form-validate-display]', 'Where to display the error message (\'placeholder\' or a CSS selector).'],
       ['[data-form-validate-scope]', 'Error message scope. "parent" → inserts message after the input parent element.'],
@@ -41,7 +42,7 @@ class Form {
       ['max_value:X', 'Value must be at most X (numeric).'],
       ['less_than:fieldName', 'Value must be less than the input with `name="fieldName"` (numeric).'],
       ['greater_than:fieldName', 'Value must be greater than the input with `name="fieldName"` (numeric).'],
-      ['regex:pattern', 'Value must match the specified regular expression pattern.']
+      ['regex', 'Value must match the pattern in the `data-form-validate-regex` attribute.']
     ]);
     console.info('%cAvailable Rules (used in data-form-validate)', 'margin-top: 10px; font-size: 14px; font-weight: bold; color: blue');
     availableRules.forEach((value, key) => {
@@ -132,12 +133,20 @@ class Form {
       
       return (maxVal !== null && minVal !== null && maxVal < minVal) ? { key: 'maxCompare', params: { value: minInput.value } } : null;
     },
-    regex: (item, _, ruleValue) => {
+    // Desen kural satırında değil, alanın `data-form-validate-regex` özniteliğinde: kural satırı `|` ile bölünüyor ve desenin
+    // kendi `|` karakteri ("ya da") satırı ortasından bölüyordu. Kural satırına yalnız `regex` yazılır, konumu önemsiz.
+    regex: (item) => {
+      const pattern = item.getAttribute('data-form-validate-regex');
+      if (!pattern) {
+        console.warn('[Sadrazam|Form] `regex` rule needs a `data-form-validate-regex` attribute.', item);
+
+        return null;
+      }
       if (!item.value) return null;
       try {
-        return !new RegExp(ruleValue).test(item.value) ? 'regexMismatch' : null;
+        return !new RegExp(pattern).test(item.value) ? 'regexMismatch' : null;
       } catch (e) {
-        console.error('[Sadrazam|Form] Invalid regex pattern.', ruleValue, e);
+        console.error('[Sadrazam|Form] Invalid regex pattern.', pattern, e);
         
         return null;
       }
