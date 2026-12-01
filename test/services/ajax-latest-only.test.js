@@ -223,6 +223,7 @@ describe('Ajax latestOnly', () => {
 
     expect(pending).toHaveLength(2);
     expect(afterEnd).toHaveBeenCalledTimes(1);
+    expect(pending[0].signal.aborted).toBe(false);   // biten istek kesilmedi
     expect(pending[1].signal.aborted).toBe(false);
   });
 
@@ -231,18 +232,70 @@ describe('Ajax latestOnly', () => {
     const first = vi.fn();
     const second = vi.fn();
 
+    const third = vi.fn();
+
     Ajax.send({ route: 'a', latestOnly: undefined, success: first });
-    Ajax.send({ route: 'b', latestOnly: null, success: second });
+    Ajax.send({ route: 'b', latestOnly: undefined, success: second });   // iki `undefined` ortak kimlik OLMAMALI
+    Ajax.send({ route: 'c', latestOnly: null, success: third });
 
     respond(0, {});
     respond(1, {});
+    respond(2, {});
     await settle();
 
     expect(first).toHaveBeenCalledTimes(1);
     expect(second).toHaveBeenCalledTimes(1);
-    expect(warn).toHaveBeenCalledTimes(2);
+    expect(third).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledTimes(3);
 
     warn.mockRestore();
+  });
+
+  it('bağlantı kesilemese de (cevap ulaştı) eski cevap uygulanmaz', async () => {
+    // Sinyali yok sayan `fetch`: iptal edilen isteğin cevabı Ajax'a yine ULAŞIR.
+    const deaf = [];
+
+    globalThis.fetch = vi.fn(() => new Promise(resolve => deaf.push(resolve)));
+
+    const answer = (body) => ({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'Content-Type': 'application/json' }),
+      text: () => Promise.resolve(JSON.stringify(body))
+    });
+    const first = { success: vi.fn(), error: vi.fn(), afterEnd: vi.fn() };
+    const second = vi.fn();
+
+    Ajax.send({ route: 'a', latestOnly: 'liste', ...first });
+    Ajax.send({ route: 'b', latestOnly: 'liste', success: second });
+
+    deaf[0](answer({ eski: true }));
+    deaf[1](answer({ yeni: true }));
+    await settle();
+
+    expect(first.success).not.toHaveBeenCalled();
+    expect(first.error).not.toHaveBeenCalled();
+    expect(first.afterEnd).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(1);
+    expect(Snackbar.insert).not.toHaveBeenCalled();
+  });
+
+  it('ilerleme çubuğu: yerine yenisi giden istekte çubuk kapanıp yeniden açılmaz', async () => {
+    const order = [];
+
+    ProgressBar.start.mockImplementation(() => order.push('başla'));
+    ProgressBar.done.mockImplementation(() => order.push('bitir'));
+
+    Ajax.send({ route: 'a', latestOnly: 'liste', progressBar: true });
+    Ajax.send({ route: 'b', latestOnly: 'liste', progressBar: true });
+
+    // Yeni istek kendi payını ALDIKTAN sonra eskisi bıraktı: sayaç hiç sıfıra inmedi.
+    expect(order).toEqual(['başla', 'başla', 'bitir']);
+
+    respond(1, {});
+    await settle();
+
+    expect(order).toEqual(['başla', 'başla', 'bitir', 'bitir']);
   });
 
   it('request(): iptal edilen istek AbortError ile düşer', async () => {
@@ -251,7 +304,7 @@ describe('Ajax latestOnly', () => {
 
     respond(1, { ok: true });
 
-    await expect(first).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(first).rejects.toMatchObject({ name: 'AbortError', discarded: true });
     await expect(second).resolves.toEqual({ ok: true });
   });
 
@@ -265,6 +318,7 @@ describe('Ajax latestOnly', () => {
     await vi.advanceTimersByTimeAsync(1000);
 
     expect((await caught).name).toBe('AbortError');
+    expect((await caught).discarded).toBeUndefined();
     expect(error).toHaveBeenCalledTimes(1);
     expect(Snackbar.insert).toHaveBeenCalledWith({ error: ['[errorTimeout]'] });
 

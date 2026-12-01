@@ -114,6 +114,38 @@ describe('Autocomplete — üst üste binen istekler', () => {
     expect(list.textContent).toBe('');
   });
 
+  it('zaman aşımında liste gizlenir (iptal sayılmaz)', async () => {
+    await type('ka');
+    respond(0, 'kahve');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(list.classList.contains('is-open')).toBe(true);
+
+    await type('kalx');
+    await vi.advanceTimersByTimeAsync(15000);   // Ajax zaman aşımı
+
+    expect(list.classList.contains('is-open')).toBe(false);
+  });
+
+  it('önbellekten cevaplanan arama yoldaki eski isteği geçersiz kılar', async () => {
+    input.__autocomplete.destroy();
+    new Autocomplete({ target: input, source: '/oneri', cache: true });
+    list = input.nextElementSibling;
+
+    await type('kal');
+    respond(0, 'kalem');
+    await vi.advanceTimersByTimeAsync(0);
+
+    await type('ka');      // istek yolda
+    await type('kal');     // önbellekten çizilir, istek gitmez
+    expect(pending).toHaveLength(2);
+    expect(list.textContent).toBe('kalem');
+
+    respond(1, 'kahve');   // "ka"nın geç gelen cevabı
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(list.textContent).toBe('kalem');
+  });
+
   it('destroy() sonrası gelen cevap hata üretmez, yoldaki istek kesilir', async () => {
     await type('ka');
 

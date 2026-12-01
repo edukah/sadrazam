@@ -302,7 +302,7 @@
                         <td>latestOnly</td>
                         <td>Element | string</td>
                         <td><span class="code">null</span></td>
-                        <td>Identity of what the response will be written to. A newer request with the same identity discards this one: no <span class="code">success</span> / <span class="code">error</span>, cleanup (<span class="code">afterEnd</span>, button lock) runs immediately. Use for <strong>read</strong> requests only — the server still processes a discarded request. <span class="code">Ajax.cancel(key)</span> discards the in-flight request without sending a new one.</td>
+                        <td>Identity of what the response will be written to. A newer request with the same identity discards this one: no <span class="code">success</span> / <span class="code">error</span>, cleanup (<span class="code">afterEnd</span>, button lock) runs immediately, and <span class="code">Ajax.request()</span> rejects with an <span class="code">AbortError</span> carrying <span class="code">discarded: true</span> (ignore it). Use for <strong>read</strong> requests only — the server still processes a discarded request. <span class="code">Ajax.cancel(key)</span> discards the in-flight request without sending a new one.</td>
                     </tr>
                     <tr>
                         <td>spinner</td>

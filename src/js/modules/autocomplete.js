@@ -1,4 +1,5 @@
 import Ajax from '../services/ajax.js';
+import LogRelay from '../services/log-relay.js';
 
 /**
 * @summary Autocomplete input component with keyboard navigation, caching, and badge support.
@@ -214,6 +215,9 @@ class Autocomplete {
     this.#lastValue = searchTerm;
 
     if (this.#config.cache && this.#cache[searchTerm]) {
+      // Answered from the cache, so no new request replaces the one in flight: discard it, or its late answer
+      // would overwrite this list.
+      Ajax.cancel(this.#searchTermInput);
       this.#renderSuggestions(this.#cache[searchTerm]);
       
       return;
@@ -226,18 +230,20 @@ class Autocomplete {
       }
       this.#renderSuggestions(data);
     } catch (error) {
-      // Yerine yenisi giden (ya da kutu kapanınca kesilen) istek: hata değil. Liste yeni isteğin; burada
-      // gizlemek o isteği de keserdi (`#hideSuggestions` yoldaki isteği iptal eder).
-      if (error?.name === 'AbortError') return;
+      // Replaced by a newer search (or cut because the list closed): not an error. The list belongs to the newer
+      // request; hiding here would discard that one too (`#hideSuggestions` cancels the request in flight).
+      if (error?.discarded) return;
 
       console.error('[Sadrazam|Autocomplete] Request failed:', error);
+      // `request` (unlike `send`) does not report failures; a timeout is already shown to the user by Ajax.
+      if (error?.name !== 'AbortError') LogRelay.capture(error, { component: 'Autocomplete', route: this.#config.source });
       this.#hideSuggestions();
     }
   };
 
   #fetchSuggestions = (searchTerm) => {
-    // `request` (send değil): iptal edilen istek `AbortError` ile düşer ve bu söz SONUÇLANIR. `send` iptalde ne
-    // `success` ne `error` çağırır, söz sonsuza dek askıda kalırdı.
+    // `request`, not `send`: a discarded request rejects, so this promise SETTLES. `send` calls neither `success`
+    // nor `error` on a discard and the promise would hang forever.
     return new Promise((resolve, reject) => {
       Ajax.request({
         success: (xhttp) => {
@@ -255,7 +261,7 @@ class Autocomplete {
         },
         route: this.#config.source,
         data: { search_term: searchTerm },
-        // Aynı kutunun yeni araması öncekinin cevabını geçersiz kılar: "ka" cevabı "kal"dan sonra gelirse yazılmaz.
+        // A newer search in the same input voids the older answer: "ka" arriving after "kal" is not rendered.
         latestOnly: this.#searchTermInput
       }).catch(reject);
     });
@@ -422,8 +428,8 @@ class Autocomplete {
   };
 
   #hideSuggestions = () => {
-    // Liste kapanıyorsa yoldaki cevabın yazılacağı yer kalmadı (seçim yapıldı, Esc, kutu boşaldı, odak gitti) —
-    // geç gelen cevap listeyi yeniden açmasın.
+    // The list is closing, so the pending answer has nowhere to go (item picked, Esc, input emptied, focus lost) —
+    // a late answer must not reopen it.
     Ajax.cancel(this.#searchTermInput);
 
     this.#lastValue = this.#searchTermInput.value;
