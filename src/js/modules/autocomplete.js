@@ -226,14 +226,20 @@ class Autocomplete {
       }
       this.#renderSuggestions(data);
     } catch (error) {
+      // Yerine yenisi giden (ya da kutu kapanınca kesilen) istek: hata değil. Liste yeni isteğin; burada
+      // gizlemek o isteği de keserdi (`#hideSuggestions` yoldaki isteği iptal eder).
+      if (error?.name === 'AbortError') return;
+
       console.error('[Sadrazam|Autocomplete] Request failed:', error);
       this.#hideSuggestions();
     }
   };
 
   #fetchSuggestions = (searchTerm) => {
+    // `request` (send değil): iptal edilen istek `AbortError` ile düşer ve bu söz SONUÇLANIR. `send` iptalde ne
+    // `success` ne `error` çağırır, söz sonsuza dek askıda kalırdı.
     return new Promise((resolve, reject) => {
-      Ajax.send({
+      Ajax.request({
         success: (xhttp) => {
           try {
             const responseData = JSON.parse(xhttp.responseText);
@@ -247,10 +253,11 @@ class Autocomplete {
             }
           }
         },
-        error: (xhttp, status, error) => reject(new Error(`AJAX Error: ${status} ${error}`)),
         route: this.#config.source,
-        data: { search_term: searchTerm }
-      });
+        data: { search_term: searchTerm },
+        // Aynı kutunun yeni araması öncekinin cevabını geçersiz kılar: "ka" cevabı "kal"dan sonra gelirse yazılmaz.
+        latestOnly: this.#searchTermInput
+      }).catch(reject);
     });
   };
 
@@ -415,6 +422,10 @@ class Autocomplete {
   };
 
   #hideSuggestions = () => {
+    // Liste kapanıyorsa yoldaki cevabın yazılacağı yer kalmadı (seçim yapıldı, Esc, kutu boşaldı, odak gitti) —
+    // geç gelen cevap listeyi yeniden açmasın.
+    Ajax.cancel(this.#searchTermInput);
+
     this.#lastValue = this.#searchTermInput.value;
     this.#suggestionContainer.classList.remove('is-open');
     this.#searchTermInput.setAttribute('aria-expanded', 'false');
@@ -478,6 +489,9 @@ class Autocomplete {
    * the original `autocomplete` attribute.
    */
   destroy = () => {
+    globalThis.clearTimeout(this.#debounceTimer);
+    Ajax.cancel(this.#searchTermInput);
+
     this.#searchTermInput.removeEventListener('keydown', this.#keydownHandler);
     this.#searchTermInput.removeEventListener('keyup', this.#keyupHandler);
     this.#searchTermInput.removeEventListener('blur', this.#blurHandler);

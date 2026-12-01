@@ -19,8 +19,18 @@ class Ajax {
     data: {},
     route: '',
     type: 'post',
-    timeout: 15000
+    timeout: 15000,
+    latestOnly: null
   };
+
+  /**
+   * `latestOnly` defteri: kimlik → o kimlikle YOLDAKİ son istek.
+   *
+   * Kimlik, cevabın yazılacağı yerdir (bir element ya da bir ad). Aynı kimlikle yeni istek gidince öncekinin
+   * cevabı uygulanmaz: iki istek üst üste binince ekrana son GELEN değil son GÖNDERİLEN isteğin cevabı yazılır.
+   * Kayıt, istek hangi yoldan biterse bitsin silinir — defterde bitmiş istek ya da sayfadan kalkmış element birikmez.
+   */
+  static #latest = new Map();
 
   /**
    * Prints available configuration and API methods to the console.
@@ -37,11 +47,13 @@ class Ajax {
       ['beforeStart', 'Callback fired just before the request starts.'],
       ['afterEnd', 'Callback fired last, after the request finishes (success or error).'],
       ['complete', 'Callback fired when a response is received from the server.'],
-      ['timeout', 'Request timeout in ms. Default: `15000`.']
+      ['timeout', 'Request timeout in ms. Default: `15000`.'],
+      ['latestOnly', 'Identity of what the response will be written to: an element or a string. A newer request with the same identity discards this one (no `success` / `error`, cleanup still runs). For READ requests only — the server still processes a discarded request. Default: `null`.']
     ]);
     const availableMethods = new Map([
       ['Ajax.request(options)', 'Async AJAX request returning a Promise. Use with await: `const data = await Ajax.request({ route })`.'],
-      ['Ajax.send(options)', 'Fire-and-forget AJAX request. Callback-based (success/error). Errors are reported to LogRelay.']
+      ['Ajax.send(options)', 'Fire-and-forget AJAX request. Callback-based (success/error). Errors are reported to LogRelay.'],
+      ['Ajax.cancel(key)', 'Discards the in-flight request sent with `latestOnly: key`, without sending a new one. No-op when there is none.']
     ]);
     console.info('%cAjax', 'font-size: 20px; font-weight: bold; color: red');
     console.info('%cConfig:', 'font-size: 14px; font-weight: bold; color: blue');
@@ -61,10 +73,37 @@ class Ajax {
    */
   static async request (options = {}) {
     const config = { ...Ajax.DEFAULTS, ...options };
+
+    // Kimlik olarak bulunamayan bir element verilmiş (`querySelector` → null): koruma sessizce düşmesin, ve
+    // `undefined` ortak bir kimlik gibi davranıp alakasız istekleri birbirine iptal ettirmesin.
+    if ('latestOnly' in options && (options.latestOnly === null || options.latestOnly === undefined)) {
+      console.warn('[Sadrazam|Ajax] `latestOnly` is empty — the request is sent without it.', { route: config.route });
+      config.latestOnly = null;
+    }
+
     const controller = new globalThis.AbortController();
+
+    // Aynı kimlikle yoldaki istek ÖNCE kapatılır — temizliği (düğme kilidi, `afterEnd`) bu isteğin
+    // `beforeStart`'ından önce biter. Sonraya kalsaydı eskinin temizliği yeninin "yükleniyor" görünümünü silerdi.
+    if (config.latestOnly !== null) this.cancel(config.latestOnly);
+
     const timeoutId = globalThis.setTimeout(() => controller.abort(), config.timeout);
-    
+
     const standardError = { error: [Language.get('errorUnexpected')] };
+
+    // Bu isteğin kaydı. `discarded`: yerine yenisi gitti ya da `cancel` çağrıldı — cevabı uygulanmaz.
+    // `finish`: temizlik, istek başına BİR KEZ (iptalde hemen çalışır; iptalin geç gelen hatası yinelemez).
+    const entry = { controller, discarded: false, finished: false, finish: null };
+
+    entry.finish = () => {
+      if (entry.finished) return;
+
+      entry.finished = true;
+      this.#forget(config.latestOnly, entry);
+      this.#cleanup(config, timeoutId);
+    };
+
+    if (config.latestOnly !== null) Ajax.#latest.set(config.latestOnly, entry);
 
     if (config.button) this.#lockButton(config.button);
 
@@ -92,6 +131,9 @@ class Ajax {
       response = await globalThis.fetch(url, fetchOptions);
       responseText = await response.text();
     } catch (error) {
+      // Yerine yenisi giden istek: hata değil. Uyarı yok, `error` yok; temizlik iptal anında yapıldı.
+      if (entry.discarded) throw Ajax.#discardedError();
+
       if (error.name === 'TypeError') {
         console.error('[Sadrazam|Ajax] Network error:', { error: error });
         Snackbar.insert({ error: [Language.get('errorNetwork')] });
@@ -105,10 +147,17 @@ class Ajax {
         LogRelay.capture(callbackError, { component: 'Ajax.error', route: config.route });
       }
 
-      this.#cleanup(config, timeoutId);
+      entry.finish();
 
       throw error;
     }
+
+    // Cevap bağlantı kesilmeden ulaşmış olabilir — yine uygulanmaz.
+    if (entry.discarded) throw Ajax.#discardedError();
+
+    // Cevap geldi: bu istek artık "yolda" değil. Aşağıdaki geri çağrılardan biri aynı kimlikle zincir istek
+    // başlatırsa (liste yenilendi → bir daha yenile) biten isteği iptal etmeye çalışmasın.
+    this.#forget(config.latestOnly, entry);
 
     // Content-Type check
     const contentType = response.headers.get('Content-Type') || '';
@@ -164,7 +213,7 @@ class Ajax {
         LogRelay.capture(callbackError, { component: 'Ajax.error', route: config.route });
       }
 
-      this.#cleanup(config, timeoutId);
+      entry.finish();
 
       throw errorObj;
     }
@@ -177,9 +226,30 @@ class Ajax {
       LogRelay.capture(callbackError, { component: 'Ajax.success', route: config.route });
     }
 
-    this.#cleanup(config, timeoutId);
+    entry.finish();
 
     return responseData ?? responseText;
+  }
+
+  /**
+   * `latestOnly: key` ile gönderilmiş, yoldaki isteği kapatır — yeni istek göndermeden.
+   *
+   * Yeni istek gitmediği hâlde yoldaki cevabın geçersiz kaldığı yerler için: seçim kutusu boşa çekildi,
+   * "vazgeç"e basıldı. Cevap gelse de uygulanmaz (`success` / `error` çağrılmaz); temizlik (`afterEnd`,
+   * düğme kilidi, ilerleme çubuğu) hemen yapılır. Yolda istek yoksa hiçbir şey yapmaz.
+   *
+   * ⚠ İptal yalnız tarayıcıdadır: sunucu isteği yine işler. Kaydeden / silen istekleri korumaz.
+   *
+   * @param {Element|string} key - İsteğin `latestOnly` kimliği.
+   */
+  static cancel (key) {
+    const entry = Ajax.#latest.get(key);
+
+    if (!entry) return;
+
+    entry.discarded = true;
+    entry.controller.abort();
+    entry.finish();
   }
 
   /**
@@ -199,6 +269,13 @@ class Ajax {
   }
 
   // --- Private Helper Methods ---
+
+  static #forget = (key, entry) => {
+    if (key !== null && Ajax.#latest.get(key) === entry) Ajax.#latest.delete(key);
+  };
+
+  // `send` bu adı hata saymaz (LogRelay'e yazmaz); `request` ile bekleyen çağıran adından tanır.
+  static #discardedError = () => new globalThis.DOMException('Request discarded by a newer one.', 'AbortError');
 
   /**
    * Button loading lock — Reference Counting
