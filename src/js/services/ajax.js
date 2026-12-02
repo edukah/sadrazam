@@ -19,8 +19,19 @@ class Ajax {
     data: {},
     route: '',
     type: 'post',
-    timeout: 15000
+    timeout: 15000,
+    latestOnly: null
   };
+
+  /**
+   * `latestOnly` registry: identity → the request currently IN FLIGHT with that identity.
+   *
+   * The identity is what the response will be written to (an element or a name). A newer request with the same
+   * identity discards the older one, so when two requests overlap the screen shows the answer of the last request
+   * SENT, not of the last one to ARRIVE. The entry is removed whichever way the request ends — no finished
+   * request and no detached element piles up here.
+   */
+  static #latest = new Map();
 
   /**
    * Prints available configuration and API methods to the console.
@@ -37,11 +48,13 @@ class Ajax {
       ['beforeStart', 'Callback fired just before the request starts.'],
       ['afterEnd', 'Callback fired last, after the request finishes (success or error).'],
       ['complete', 'Callback fired when a response is received from the server.'],
-      ['timeout', 'Request timeout in ms. Default: `15000`.']
+      ['timeout', 'Request timeout in ms. Default: `15000`.'],
+      ['latestOnly', 'Identity of what the response will be written to: an element or a string. A newer request with the same identity discards this one: no `success` / `error`, `afterEnd` and the button lock are released at once, and `Ajax.request()` rejects with an `AbortError` carrying `discarded: true` (ignore it). For READ requests only — the server still processes a discarded request. Default: `null`.']
     ]);
     const availableMethods = new Map([
       ['Ajax.request(options)', 'Async AJAX request returning a Promise. Use with await: `const data = await Ajax.request({ route })`.'],
-      ['Ajax.send(options)', 'Fire-and-forget AJAX request. Callback-based (success/error). Errors are reported to LogRelay.']
+      ['Ajax.send(options)', 'Fire-and-forget AJAX request. Callback-based (success/error). Errors are reported to LogRelay.'],
+      ['Ajax.cancel(key)', 'Discards the in-flight request sent with `latestOnly: key`, without sending a new one. No-op when there is none.']
     ]);
     console.info('%cAjax', 'font-size: 20px; font-weight: bold; color: red');
     console.info('%cConfig:', 'font-size: 14px; font-weight: bold; color: blue');
@@ -61,10 +74,39 @@ class Ajax {
    */
   static async request (options = {}) {
     const config = { ...Ajax.DEFAULTS, ...options };
+
+    // A missing element was passed as the identity (`querySelector` → null): do not drop the protection silently,
+    // and do not let `undefined` act as a shared identity that makes unrelated requests discard each other.
+    if ('latestOnly' in options && (options.latestOnly === null || options.latestOnly === undefined)) {
+      console.warn('[Sadrazam|Ajax] `latestOnly` is empty — the request is sent without it.', { route: config.route });
+      config.latestOnly = null;
+    }
+
     const controller = new globalThis.AbortController();
+
+    // This request takes its progress-bar reference BEFORE the older one gives its own back: the bar is reference
+    // counted, and releasing first would complete and remove it while this request is still in flight.
+    if (config.progressBar && !config.button) ProgressBar.start();
+
+    // The in-flight request with the same identity is closed FIRST, so its cleanup (button lock, `afterEnd`) ends
+    // before this request's `beforeStart`. Done later, the older cleanup would wipe the newer "loading" state.
+    if (config.latestOnly !== null) this.cancel(config.latestOnly);
+
     const timeoutId = globalThis.setTimeout(() => controller.abort(), config.timeout);
-    
+
     const standardError = { error: [Language.get('errorUnexpected')] };
+
+    // This request's entry. `discarded`: a newer request replaced it, or `cancel` was called — its answer is not
+    // applied. `finish`: the cleanup. A discarded request is finished by `cancel`; the two `discarded` checks below
+    // stop its late error / answer from reaching the normal paths, so cleanup never runs twice.
+    const entry = { controller, discarded: false, finish: null };
+
+    entry.finish = () => {
+      this.#forget(config.latestOnly, entry);
+      this.#cleanup(config, timeoutId);
+    };
+
+    if (config.latestOnly !== null) Ajax.#latest.set(config.latestOnly, entry);
 
     if (config.button) this.#lockButton(config.button);
 
@@ -74,8 +116,6 @@ class Ajax {
       console.error('[Sadrazam|Ajax] Runtime error in beforeStart callback:', callbackError);
       LogRelay.capture(callbackError, { component: 'Ajax.beforeStart', route: config.route });
     }
-
-    if (config.progressBar && !config.button) ProgressBar.start();
 
     let url = config.route;
 
@@ -92,6 +132,9 @@ class Ajax {
       response = await globalThis.fetch(url, fetchOptions);
       responseText = await response.text();
     } catch (error) {
+      // Replaced by a newer request: not an error. No message, no `error`; cleanup ran when it was discarded.
+      if (entry.discarded) throw Ajax.#discardedError();
+
       if (error.name === 'TypeError') {
         console.error('[Sadrazam|Ajax] Network error:', { error: error });
         Snackbar.insert({ error: [Language.get('errorNetwork')] });
@@ -105,10 +148,17 @@ class Ajax {
         LogRelay.capture(callbackError, { component: 'Ajax.error', route: config.route });
       }
 
-      this.#cleanup(config, timeoutId);
+      entry.finish();
 
       throw error;
     }
+
+    // The answer may have arrived before the connection was cut — it is still not applied.
+    if (entry.discarded) throw Ajax.#discardedError();
+
+    // Answered: this request is no longer "in flight". If a callback below starts a chained request with the same
+    // identity (list refreshed → refresh again), it must not try to discard the request that has just finished.
+    this.#forget(config.latestOnly, entry);
 
     // Content-Type check
     const contentType = response.headers.get('Content-Type') || '';
@@ -164,7 +214,7 @@ class Ajax {
         LogRelay.capture(callbackError, { component: 'Ajax.error', route: config.route });
       }
 
-      this.#cleanup(config, timeoutId);
+      entry.finish();
 
       throw errorObj;
     }
@@ -177,9 +227,31 @@ class Ajax {
       LogRelay.capture(callbackError, { component: 'Ajax.success', route: config.route });
     }
 
-    this.#cleanup(config, timeoutId);
+    entry.finish();
 
     return responseData ?? responseText;
+  }
+
+  /**
+   * Closes the in-flight request sent with `latestOnly: key` — without sending a new one.
+   *
+   * For the places where no new request goes out but the pending answer is no longer wanted: the select was
+   * emptied, "cancel" was pressed. The answer is not applied even if it arrives (no `success` / `error`); cleanup
+   * (`afterEnd`, button lock, progress bar) runs at once. Does nothing when no request is in flight.
+   *
+   * ⚠ The request is discarded in the browser only: the server still processes it. This does not protect
+   * requests that save or delete.
+   *
+   * @param {Element|string} key - The request's `latestOnly` identity.
+   */
+  static cancel (key) {
+    const entry = Ajax.#latest.get(key);
+
+    if (!entry) return;
+
+    entry.discarded = true;
+    entry.controller.abort();
+    entry.finish();
   }
 
   /**
@@ -199,6 +271,20 @@ class Ajax {
   }
 
   // --- Private Helper Methods ---
+
+  static #forget = (key, entry) => {
+    if (key !== null && Ajax.#latest.get(key) === entry) Ajax.#latest.delete(key);
+  };
+
+  // `send` does not treat this name as an error (nothing goes to LogRelay). A caller awaiting `request` tells it
+  // apart from a timeout — also an `AbortError` — by `discarded`.
+  static #discardedError = () => {
+    const error = new globalThis.DOMException('Request discarded by a newer one.', 'AbortError');
+
+    error.discarded = true;
+
+    return error;
+  };
 
   /**
    * Button loading lock — Reference Counting

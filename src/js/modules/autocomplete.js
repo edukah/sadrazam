@@ -1,4 +1,5 @@
 import Ajax from '../services/ajax.js';
+import LogRelay from '../services/log-relay.js';
 
 /**
 * @summary Autocomplete input component with keyboard navigation, caching, and badge support.
@@ -214,6 +215,9 @@ class Autocomplete {
     this.#lastValue = searchTerm;
 
     if (this.#config.cache && this.#cache[searchTerm]) {
+      // Answered from the cache, so no new request replaces the one in flight: discard it, or its late answer
+      // would overwrite this list.
+      Ajax.cancel(this.#searchTermInput);
       this.#renderSuggestions(this.#cache[searchTerm]);
       
       return;
@@ -226,14 +230,22 @@ class Autocomplete {
       }
       this.#renderSuggestions(data);
     } catch (error) {
+      // Replaced by a newer search (or cut because the list closed): not an error. The list belongs to the newer
+      // request; hiding here would discard that one too (`#hideSuggestions` cancels the request in flight).
+      if (error?.discarded) return;
+
       console.error('[Sadrazam|Autocomplete] Request failed:', error);
+      // `request` (unlike `send`) does not report failures; a timeout is already shown to the user by Ajax.
+      if (error?.name !== 'AbortError') LogRelay.capture(error, { component: 'Autocomplete', route: this.#config.source });
       this.#hideSuggestions();
     }
   };
 
   #fetchSuggestions = (searchTerm) => {
+    // `request`, not `send`: a discarded request rejects, so this promise SETTLES. `send` calls neither `success`
+    // nor `error` on a discard and the promise would hang forever.
     return new Promise((resolve, reject) => {
-      Ajax.send({
+      Ajax.request({
         success: (xhttp) => {
           try {
             const responseData = JSON.parse(xhttp.responseText);
@@ -247,10 +259,11 @@ class Autocomplete {
             }
           }
         },
-        error: (xhttp, status, error) => reject(new Error(`AJAX Error: ${status} ${error}`)),
         route: this.#config.source,
-        data: { search_term: searchTerm }
-      });
+        data: { search_term: searchTerm },
+        // A newer search in the same input voids the older answer: "ka" arriving after "kal" is not rendered.
+        latestOnly: this.#searchTermInput
+      }).catch(reject);
     });
   };
 
@@ -415,6 +428,10 @@ class Autocomplete {
   };
 
   #hideSuggestions = () => {
+    // The list is closing, so the pending answer has nowhere to go (item picked, Esc, input emptied, focus lost) —
+    // a late answer must not reopen it.
+    Ajax.cancel(this.#searchTermInput);
+
     this.#lastValue = this.#searchTermInput.value;
     this.#suggestionContainer.classList.remove('is-open');
     this.#searchTermInput.setAttribute('aria-expanded', 'false');
@@ -478,6 +495,9 @@ class Autocomplete {
    * the original `autocomplete` attribute.
    */
   destroy = () => {
+    globalThis.clearTimeout(this.#debounceTimer);
+    Ajax.cancel(this.#searchTermInput);
+
     this.#searchTermInput.removeEventListener('keydown', this.#keydownHandler);
     this.#searchTermInput.removeEventListener('keyup', this.#keyupHandler);
     this.#searchTermInput.removeEventListener('blur', this.#blurHandler);
