@@ -241,7 +241,10 @@
 }
 
 // ---- Disabled durumu ----
-:is(.bttn, [class*="bttn--"]) {
+// `.link-button` / `.button-reset` DIŞARIDA: Ajax yükleme sırasında düğmeye `bttn--loading` ekler ve o ad
+// `[class*="bttn--"]` ile eşleşir — metin görünümlü düğme istek süresince gri dolgulu kutuya dönüyor, parıltısı
+// (konumlanmış ilk ataya göre) çevresindeki kartı kaplıyordu. Onların yükleme görünümü dosyanın sonunda.
+:is(.bttn, [class*="bttn--"]):not(.link-button, .button-reset) {
   &.bttn--disabled,
   &[disabled] {
     background-color: var(--color-grey-100) !important;
@@ -295,10 +298,10 @@
 
 // ---- Link görünümlü buton (bağımsız — `bttn--` DEĞİL) ----
 // Semantik olarak <button> (aksiyon + native disabled + klavye erişimi) ama link gibi görünür:
-// dolgusuz, arkaplansız, altı çizili hover, disabled'da soluk. `bttn--` ADI KULLANILMAZ çünkü
-// yukarıdaki `:is(.bttn, [class*="bttn--"])[disabled] { background: grey !important }` kuralı tüm
-// bttn variant'larını disabled'da zorla gri-dolgulu yapar → link buton griye dönerdi; bu class o
-// selector'a takılmaz. Autoprefixer'sız derleyen projeler için appearance prefix'i ELLE yazılır
+// dolgusuz, arkaplansız, altı çizili hover, disabled'da soluk. `bttn--` ADI KULLANILMAZ ki
+// yukarıdaki `:is(.bttn, [class*="bttn--"])` disabled / loading kuralı (gri dolgu, `!important`) ona uygulanmasın.
+// Yine de ad eşleşmesine güvenilmez: Ajax çalışma anında `bttn--loading` ekler, o yüzden bu sınıf kuralın
+// `:not(.link-button, .button-reset)` listesiyle AÇIKÇA dışarıda; yükleme görünümü dosyanın sonunda. Autoprefixer'sız derleyen projeler için appearance prefix'i ELLE yazılır
 // (yoksa webkit native buton chrome'u hover/disabled'da gri basar).
 .link-button {
   padding: 0;
@@ -336,7 +339,8 @@
 
 // Saf <button> reset — component-özel ikon/close-X/chip/tab/grip/toggle butonlarının tekrarladığı
 // default-chrome sıfırlaması. .link-button'ın AKSİNE renk/font-weight/underline YOK (nötr — görünümü
-// component verir). bttn-- ADI TAŞIMAZ (Sadrazam :is(.bttn,[class*="bttn--"])[disabled] gri kuralına girmesin).
+// component verir). bttn-- ADI TAŞIMAZ; ayrıca yukarıdaki disabled / loading kuralının `:not(.link-button, .button-reset)`
+// listesiyle açıkça dışarıda (Ajax `bttn--loading` ekleyebildiği için ad eşleşmesine güvenilmez). Yükleme görünümü dosyanın sonunda.
 .button-reset {
   padding: 0;
   border: none;
@@ -366,4 +370,13 @@
       background: none;
     }
   }
+}
+
+// ---- Metin görünümlü düğmelerin yükleme durumu ----
+// Kutuya dönmez, parıltı almaz: yalnız solar ve tıklanmaz. İki sınıfın `:disabled` kurallarından (opaklık 1) SONRA
+// durmalı — aynı özgüllükte, sıra kazandırır.
+:is(.link-button, .button-reset).bttn--loading {
+  opacity: 0.6;
+  cursor: wait;
+  pointer-events: none;
 }

@@ -102,4 +102,5 @@ Tertiary:  bttn--ghost
 
 - `--disabled`: grey-100 bg, grey-150 border, grey-400 text, cursor: not-allowed, !important override
 - `--loading`: grey-400 bg/border, grey-zero text, shimmer animation, !important override
+- Metin görünümlü düğmeler (`.link-button`, `.button-reset`) yükleme sırasında kutuya dönmez: Ajax `bttn--loading` ekler ama gri dolgu / parıltı kuralı bu iki sınıfı `:not(...)` ile dışarıda bırakır; yalnız solar (`opacity: 0.6`), `cursor: wait`, tıklanmaz.
 - `--block`: full width
