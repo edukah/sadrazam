@@ -241,7 +241,10 @@
 }
 
 // ---- Disabled durumu ----
-:is(.bttn, [class*="bttn--"]) {
+// `.link-button` / `.button-reset` DIŞARIDA: Ajax yükleme sırasında düğmeye `bttn--loading` ekler ve o ad
+// `[class*="bttn--"]` ile eşleşir — metin görünümlü düğme istek süresince gri dolgulu kutuya dönüyor, parıltısı
+// (konumlanmış ilk ataya göre) çevresindeki kartı kaplıyordu. Onların yükleme görünümü dosyanın sonunda.
+:is(.bttn, [class*="bttn--"]):not(.link-button, .button-reset) {
   &.bttn--disabled,
   &[disabled] {
     background-color: var(--color-grey-100) !important;
@@ -366,4 +369,13 @@
       background: none;
     }
   }
+}
+
+// ---- Metin görünümlü düğmelerin yükleme durumu ----
+// Kutuya dönmez, parıltı almaz: yalnız solar ve tıklanmaz. İki sınıfın `:disabled` kurallarından (opaklık 1) SONRA
+// durmalı — aynı özgüllükte, sıra kazandırır.
+:is(.link-button, .button-reset).bttn--loading {
+  opacity: 0.6;
+  cursor: wait;
+  pointer-events: none;
 }
